@@ -1,0 +1,5 @@
+// IndexedDB retains original photos without the small localStorage quota.
+let database:Promise<IDBDatabase>|undefined;
+function openDraft(){return database??=new Promise((resolve,reject)=>{const request=indexedDB.open('cardcraft-drafts',1);request.onupgradeneeded=()=>request.result.createObjectStore('drafts');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);request.onblocked=()=>reject(new Error('Draft storage is blocked.'));});}
+export async function readDraft(key='current'):Promise<string|null>{const db=await openDraft();return new Promise((resolve,reject)=>{const request=db.transaction('drafts','readonly').objectStore('drafts').get(key);request.onsuccess=()=>resolve(typeof request.result==='string'?request.result:null);request.onerror=()=>reject(request.error);});}
+export async function writeDraft(raw:string,key='current'):Promise<void>{const db=await openDraft();return new Promise((resolve,reject)=>{const tx=db.transaction('drafts','readwrite');tx.objectStore('drafts').put(raw,key);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});}
