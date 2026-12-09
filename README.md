@@ -1,6 +1,19 @@
 # CardCraft
 **[Try CardCraft online](https://rockylsm.github.io/cardcraft/)**
-![Uploading image.png…]()
+
+Preview
+
+Card Editor
+
+Create personalised greeting cards with custom photos, editable text, festive stickers and live preview.
+
+<img src="docs/images/editor-preview.png" alt="CardCraft editor interface" width="100%" />
+
+Example Card
+
+A Christmas greeting card created with CardCraft.
+
+<img src="docs/images/christmas-card.png" alt="Christmas greeting card created with CardCraft" width="320" />
 
 
 A free, open-source greeting card maker that runs entirely in your browser. Turn a favourite photo or a finished template into a personal card with handwritten-style messages, signatures and festive stickers.
