@@ -1,39 +1,287 @@
-import React,{useEffect,useRef,useState} from 'react';
-import {createRoot} from 'react-dom/client';
-import {fresh,restore,STORAGE_KEY,STICKERS,STYLES,styledText,applyStyle,roleValue,setRole,roleShown,setRoleShown,visible,newSticker,dimensions,boundedPosition,PHOTO,type Card,type Layer,type Point,type StickerKind,type PhotoSettings,type StyleName,type TextEffect,type TextRole} from './model';
-import {assets,draw,layout,pick,loadImage} from './render';
-import {stickerUrl,stickerLabels} from './stickers';
-import {readDraft,writeDraft} from './storage';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { CardCanvas, type Edit, type Selection } from './card-canvas';
+import { editHistory, historyAvailability, startHistory, type Group } from './history';
+import { Icon, Inspector, tools, type Tool } from './inspector';
+import { clamp, dimensions, fresh, PHOTO, restore, STORAGE_KEY, type Card, type Layer, type StickerKind } from './model';
+import { loadImage, loadStickers } from './render';
+import { readDraft, writeDraft } from './storage';
 import './style.css';
-const DRAFT='single-v2';
-function local(key:string){try{return localStorage.getItem(key);}catch{return null;}}
-async function initial(){let raw=local(STORAGE_KEY);if(!raw)try{raw=await readDraft(DRAFT);}catch{}if(!raw){try{raw=await readDraft();}catch{}raw=raw||local('cardcraft.v1');}return restore(raw);}
-async function fileData(file:File){if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>20*1024*1024)throw new Error('Choose a JPG, PNG or WebP image under 20 MB.');const data=await new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result));r.onerror=()=>reject(new Error('Could not read the image.'));r.readAsDataURL(file);});const img=await loadImage(data);if(!img||!img.naturalHeight||!img.naturalWidth)throw new Error('Invalid image.');return {data,ratio:Math.max(.1,Math.min(10,img.naturalWidth/img.naturalHeight))};}
-function App(){
- const [card,setCard]=useState<Card>(fresh),[selected,setSelected]=useState<string|undefined>(),[hydrated,setHydrated]=useState(false),[saved,setSaved]=useState(true),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[ready,setReady]=useState(false),[dragging,setDragging]=useState(false),[loaded,setLoaded]=useState<Awaited<ReturnType<typeof assets>>|null>(null);
- const canvas=useRef<HTMLCanvasElement>(null),drag=useRef<{id:string;pointer:number;start:Point;anchor:Point}|null>(null),uploadId=useRef(0);const layer=card.layers.find(l=>l.id===selected);const {width:w,height:h}=dimensions(card.ratio),out=dimensions(card.ratio,3000);
- // Load artwork only when assets change, not on every keystroke or drag frame.
- const stickerKey=[...new Set(card.layers.flatMap(l=>l.kind==='sticker'?[l.sticker]:[]))].sort().join(',');
- useEffect(()=>{let active=true;initial().then(c=>{if(active){setCard(c);setSelected(c.layers[0]?.id);setHydrated(true);}});return()=>{active=false;};},[]);
- useEffect(()=>{if(!hydrated)return;let active=true;setSaved(false);const timer=setTimeout(()=>{const raw=JSON.stringify(card);writeDraft(raw,DRAFT).then(()=>{try{localStorage.removeItem(STORAGE_KEY);}catch{}if(active)setSaved(true);}).catch(()=>{try{localStorage.setItem(STORAGE_KEY,raw);if(active)setSaved(true);}catch{if(active)setSaved(false);}});},350);return()=>{active=false;clearTimeout(timer);};},[card,hydrated]);
- useEffect(()=>{if(!hydrated)return;let active=true;setReady(false);setLoaded(null);assets(card).then(a=>{if(active)setLoaded(a);}).catch(e=>{if(active)setNotice(e.message);});return()=>{active=false;};},[card.photo,stickerKey,hydrated]);
- useEffect(()=>{if(!loaded||!canvas.current)return;try{draw(canvas.current,card,loaded,selected);setReady(true);}catch(e){setNotice(e instanceof Error?e.message:'Preview failed.');setReady(false);}},[loaded,card,selected]);
- function updateLayer(id:string,patch:Partial<Layer>){setCard(c=>({...c,layers:c.layers.map(l=>l.id===id?{...l,...patch} as Layer:l)}));}
- function add(l:Layer){if(card.layers.filter(l=>l.kind==='sticker'||!l.role).length>=58||card.layers.length>=60){setNotice('This card has reached its element limit.');return;}setCard(c=>({...c,layers:[...c.layers,l]}));setSelected(l.id);setNotice('');}
- function toggleRole(role:TextRole,shown:boolean){setCard(c=>setRoleShown(c,role,shown));if(!shown&&layer?.kind==='text'&&layer.role===role)setSelected(undefined);}
- function remove(id:string){setCard(c=>({...c,layers:c.layers.filter(l=>l.id!==id)}));if(selected===id)setSelected(undefined);}
- function changePhoto<K extends keyof PhotoSettings>(key:K,value:PhotoSettings[K]){setCard(c=>({...c,photoSettings:{...c.photoSettings,[key]:value}}));}
- function position(e:React.PointerEvent<HTMLCanvasElement>){const r=e.currentTarget.getBoundingClientRect();return {x:(e.clientX-r.left)*w/r.width,y:(e.clientY-r.top)*h/r.height};}
- function start(e:React.PointerEvent<HTMLCanvasElement>){if(!e.isPrimary||e.button!==0)return;const ctx=e.currentTarget.getContext('2d');if(!ctx)return;const p=position(e),l=pick(ctx,card,p);setSelected(l?.id);if(!l)return;e.preventDefault();e.currentTarget.focus();e.currentTarget.setPointerCapture(e.pointerId);drag.current={id:l.id,pointer:e.pointerId,start:p,anchor:{x:w*l.x/100,y:h*l.y/100}};setDragging(true);}
- function move(e:React.PointerEvent<HTMLCanvasElement>){const ctx=e.currentTarget.getContext('2d');if(!ctx)return;const d=drag.current,p=position(e);if(!d){e.currentTarget.style.cursor=pick(ctx,card,p)?'grab':'';return;}if(d.pointer!==e.pointerId)return;const l=card.layers.find(x=>x.id===d.id);if(!l)return;const b=layout(ctx,l,w,h);updateLayer(l.id,boundedPosition({x:d.anchor.x+p.x-d.start.x,y:d.anchor.y+p.y-d.start.y},w,h,b.width,b.height,l.rotation));}
- function end(e:React.PointerEvent<HTMLCanvasElement>){if(drag.current?.pointer!==e.pointerId)return;drag.current=null;setDragging(false);if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}
- function keyboard(e:React.KeyboardEvent<HTMLCanvasElement>){if(!layer)return;if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();remove(layer.id);return;}const keys=['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'];if(!keys.includes(e.key))return;const ctx=e.currentTarget.getContext('2d');if(!ctx)return;e.preventDefault();const step=e.shiftKey?25:5,b=layout(ctx,layer,w,h);updateLayer(layer.id,boundedPosition({x:w*layer.x/100+(e.key==='ArrowLeft'?-step:e.key==='ArrowRight'?step:0),y:h*layer.y/100+(e.key==='ArrowUp'?-step:e.key==='ArrowDown'?step:0)},w,h,b.width,b.height,layer.rotation));}
- async function upload(file?:File){if(!file)return;const id=++uploadId.current;setBusy(true);setNotice('');try{const {data,ratio}=await fileData(file);if(id===uploadId.current)setCard(c=>({...c,photo:data,ratio,photoSettings:{...PHOTO}}));}catch(e){if(id===uploadId.current)setNotice(e instanceof Error?e.message:'Upload failed.');}finally{if(id===uploadId.current)setBusy(false);}}
- async function download(){setBusy(true);setNotice('');try{const a=await assets(card),output=document.createElement('canvas');draw(output,card,a,undefined,3000);const blob=await new Promise<Blob>((resolve,reject)=>output.toBlob(b=>b?resolve(b):reject(new Error('Could not export the card.')),'image/png'));const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='cardcraft-greeting.png';document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){setNotice(e instanceof Error?e.message:'Export failed.');}finally{setBusy(false);}}
- const range=(label:string,value:number,min:number,max:number,onChange:(v:number)=>void,suffix='%')=><label className="field range"><span>{label}<small>{Math.round(value*10)/10}{suffix}</small></span><input type="range" min={min} max={max} step={label==='Text size'?.5:1} value={value} onChange={e=>onChange(Number(e.target.value))}/></label>;
- const ratioOptions=[['3:2',1.5],['4:3',4/3],['Square',1],['Portrait',2/3],['16:9',16/9]] as const;
- if(!hydrated)return <main aria-busy="true">Opening your card studio…</main>;
- return <><header><div className="brand"><div className="mark" aria-hidden="true">✳</div><div><h1>CardCraft<span>.</span></h1><p>Personal greeting card studio</p></div></div><button className="text-button" disabled={busy} onClick={()=>{if(confirm('Start a new card? This replaces your current draft.')){const c=fresh();setCard(c);setSelected(c.layers[0]?.id);setNotice('');}}}>New card</button></header><main><div className="workspace"><aside className="editor"><h3 className="editor-heading">1. Card style</h3><label className="field"><span>Overall style</span><select value="" onChange={e=>{if(e.target.value)setCard(c=>applyStyle(c,e.target.value as StyleName));}}><option value="" disabled>Choose a style · {STYLES[card.style].label}</option>{Object.entries(STYLES).map(([key,p])=><option key={key} value={key}>{p.label}</option>)}</select></label><div className="style-swatches" aria-label="Style colours"><span style={{background:STYLES[card.style].background}}/><span style={{background:STYLES[card.style].color}}/><small>Changes paper and text styling, not your photo or layout.</small></div><section className="editor-section"><h3 className="editor-heading">2. Background</h3><label className="field"><span>Photo or finished template</span><input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e=>{void upload(e.target.files?.[0]);e.target.value='';}}/></label><div className="two"><label className="field"><span>Card shape</span><select value={ratioOptions.find(([,r])=>Math.abs(r-card.ratio)<.00001)?.[0]??'custom'} onChange={e=>{const v=ratioOptions.find(([name])=>name===e.target.value);if(v)setCard(c=>({...c,ratio:v[1]}));}}><option value="custom" disabled>Image ratio</option>{ratioOptions.map(([name])=><option key={name}>{name}</option>)}</select></label><label className="field"><span>Paper colour</span><input type="color" value={card.background} onChange={e=>setCard(c=>({...c,background:e.target.value}))}/></label></div>{card.photo&&<><div className="photo-actions"><button className="text-button" onClick={()=>setCard(c=>({...c,photo:''}))}>Remove image</button><button className="text-button" onClick={async()=>{const src=card.photo;try{const img=await loadImage(src);if(img)setCard(c=>c.photo===src?{...c,ratio:Math.max(.1,Math.min(10,img.naturalWidth/img.naturalHeight)),photoSettings:{...PHOTO}}:c);}catch{setNotice('Could not read the image.');}}}>Fit original image</button></div><details className="advanced-photo"><summary>Adjust image</summary><label className="field"><span>Fit</span><select value={card.photoSettings.fit} onChange={e=>changePhoto('fit',e.target.value as PhotoSettings['fit'])}><option value="contain">Whole image</option><option value="cover">Fill (crop)</option></select></label>{range('Zoom',card.photoSettings.zoom,25,300,v=>changePhoto('zoom',v))}{range('Horizontal position',card.photoSettings.panX,-100,100,v=>changePhoto('panX',v))}{range('Vertical position',card.photoSettings.panY,-100,100,v=>changePhoto('panY',v))}</details></>}
- </section><section className="editor-section"><h3 className="editor-heading">3. To &amp; From</h3><div className="names">{(['to','from'] as const).map(role=><div key={role}><label className="field"><span>{role==='to'?'To':'From'}</span><input type="text" placeholder={role==='to'?"Recipient's name":"Your name"} maxLength={80} value={roleValue(card,role)} onChange={e=>{const value=e.target.value;setCard(c=>setRole(c,role,value));}}/></label><label className="check name-visibility"><input type="checkbox" checked={roleShown(card,role)} disabled={!roleValue(card,role).trim()} onChange={e=>toggleRole(role,e.target.checked)}/><span>Show on card</span></label></div>)}</div><p className="hint">Only the names appear on your card, without To or From labels. Uncheck to hide a name without losing it. Drag names to reposition them.</p></section><section className="editor-section"><div className="section-title"><h3 className="editor-heading">4. Text & stickers</h3><button className="secondary" onClick={()=>add(styledText(card))}>+ Text</button></div><p className="hint">Click a sticker to add it. Drag it on the card. Add multiple stickers and text blocks.</p><div className="sticker-grid">{STICKERS.map(k=><button key={k} type="button" title={`Add ${stickerLabels[k]}`} aria-label={`Add ${stickerLabels[k]}`} className="sticker" onClick={()=>add(newSticker(k))}><img alt="" src={stickerUrl(k)}/><span>{stickerLabels[k]}</span></button>)}</div><label className="field"><span>Select element</span><select value={selected??''} onChange={e=>setSelected(e.target.value||undefined)}><option value="">No selection</option>{card.layers.filter(l=>l.kind==='sticker'||!l.role||visible(l)).map((l,i)=><option key={l.id} value={l.id}>{i+1}. {l.kind==='text'?(l.role?`${l.role==='to'?'To':'From'}: `:'')+l.text.replace(/\n/g,' ').slice(0,30)||'Empty text':stickerLabels[l.sticker]}</option>)}</select></label>{layer&&<div className="element-settings">{layer.kind==='text'&&<><label className="field"><span>{layer.role==='to'?'Recipient':layer.role==='from'?'Sender':'Message'}</span><textarea rows={layer.role?2:4} maxLength={layer.role?80:1000} value={layer.text} onChange={e=>updateLayer(layer.id,{text:e.target.value})}/></label><div className="two"><label className="field"><span>Typeface</span><select value={layer.font} onChange={e=>updateLayer(layer.id,{font:e.target.value as typeof layer.font})}><option value="hand">Handwritten</option><option value="serif">Classic serif</option><option value="sans">Modern sans</option></select></label><label className="field"><span>Ink colour</span><input type="color" value={layer.color} onChange={e=>updateLayer(layer.id,{color:e.target.value})}/></label></div><label className="field"><span>Text readability</span><select value={layer.effect} onChange={e=>updateLayer(layer.id,{effect:e.target.value as TextEffect})}><option value="auto">Auto (outline on photos)</option><option value="outline">Contrast outline</option><option value="shadow">Soft shadow</option><option value="background">Text background</option><option value="none">Plain text</option></select></label></>}{range(layer.kind==='text'?'Text size':'Sticker size',layer.size,layer.kind==='text'?1:4,layer.kind==='text'?20:80,v=>updateLayer(layer.id,{size:v}))}{range('Angle',layer.rotation,-180,180,v=>updateLayer(layer.id,{rotation:v}),'°')}<div className="photo-actions"><button className="text-button" onClick={()=>setCard(c=>({...c,layers:[...c.layers.filter(l=>l.id!==layer.id),layer]}))}>Bring to front</button><button className="text-button danger" onClick={()=>remove(layer.id)}>Delete element</button></div></div>}</section></aside><section className="preview"><div className="preview-top"><h3>Your card</h3><span className="ratio">{out.width} × {out.height}</span></div><div className="stage"><canvas ref={canvas} style={{aspectRatio:`${w}/${h}`,width:`min(100%, ${Math.round(65*w/h)}vh)`}} className={`message-canvas${dragging?' dragging':''}`} tabIndex={0} onKeyDown={keyboard} onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} aria-label="Card preview. Select and drag elements or move them with arrow keys."/></div><p className="hint drag-hint">Select and drag text or stickers. Use arrow keys to fine-tune. Selection outline is not exported.</p><div className="preview-bottom"><span>{saved?'✓ Draft saved on this device':'Saving draft or storage unavailable'}</span><span>High-resolution PNG</span></div>{notice&&<p className="warning" role="status">{notice}</p>}<div className="export"><button className="primary" disabled={busy||!ready} onClick={()=>void download()}>{busy?'Processing…':'Download card PNG ↓'}</button></div></section></div></main><footer>CardCraft <span>Private by design · Open source · MIT</span></footer></>;
+
+const DRAFT = 'single-v2';
+const NO_STICKERS = new Map<StickerKind, HTMLImageElement>();
+
+function local(key: string) {
+  try { return localStorage.getItem(key); } catch { return null; }
 }
-createRoot(document.getElementById('root')!).render(<App/>);
+
+async function initial() {
+  let raw = local(STORAGE_KEY);
+  if (!raw) {
+    try { raw = await readDraft(DRAFT); } catch { /* Try the original draft key. */ }
+  }
+  if (!raw) {
+    try { raw = await readDraft(); } catch { /* Try the original localStorage draft. */ }
+    raw ||= local('cardcraft.v1');
+  }
+  return restore(raw);
+}
+
+async function fileData(file: File) {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 20 * 1024 * 1024) {
+    throw new Error('Choose a JPG, PNG or WebP image up to 20 MB.');
+  }
+  const source = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Could not read the image.'));
+    reader.readAsDataURL(file);
+  });
+  const image = await loadImage(source);
+  if (!image.naturalWidth || !image.naturalHeight) throw new Error('Invalid image.');
+  return { source, image };
+}
+
+function App() {
+  const [history, dispatch] = useReducer(editHistory, undefined, () => startHistory(fresh()));
+  const [tool, setTool] = useState<Tool>('Photo');
+  const [selection, setSelection] = useState<Selection>();
+  const [hydrated, setHydrated] = useState(false);
+  const [saveResult, setSaveResult] = useState<{ card: Card; saved: boolean }>();
+  const [uploading, setUploading] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [interruption, setInterruption] = useState(0);
+  const [photoAsset, setPhotoAsset] = useState<{ source: string; image?: HTMLImageElement }>();
+  const [stickerAssets, setStickerAssets] = useState({ key: '', images: NO_STICKERS });
+  const uploaded = useRef<{ source: string; image: HTMLImageElement } | null>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const { card } = history;
+  const activeSelection: Selection | undefined = tool === 'Photo' && card.photo ? { kind: 'photo' } : selection;
+  const saveState = saveResult?.card === card
+    ? (saveResult.saved ? 'Draft saved locally' : 'Draft could not be saved')
+    : 'Saving draft…';
+  const availability = historyAvailability(history);
+  const output = dimensions(card.ratio, 3000);
+  const stickerKey = [...new Set(card.layers.flatMap(layer => layer.kind === 'sticker' ? [layer.sticker] : []))]
+    .sort().join(',');
+  const photo = photoAsset?.source === card.photo ? photoAsset.image : undefined;
+  const photoRatio = photo && photo.naturalWidth / photo.naturalHeight;
+  const assetsReady = (!card.photo || photoAsset?.source === card.photo) && stickerAssets.key === stickerKey;
+
+  const edit: Edit = useCallback((update, group) => dispatch({ type: 'edit', update, group }), []);
+  const finish = useCallback((group: Group) => dispatch({ type: 'finish', group }), []);
+
+  useEffect(() => {
+    let active = true;
+    void initial().then(savedCard => {
+      if (!active) return;
+      dispatch({ type: 'load', card: savedCard });
+      setHydrated(true);
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      const raw = JSON.stringify(card);
+      try {
+        await writeDraft(raw, DRAFT);
+        if (!active) return;
+        try { localStorage.removeItem(STORAGE_KEY); } catch { /* IndexedDB already saved the draft. */ }
+        setSaveResult({ card, saved: true });
+      } catch {
+        if (!active) return;
+        try {
+          localStorage.setItem(STORAGE_KEY, raw);
+          setSaveResult({ card, saved: true });
+        } catch {
+          setSaveResult({ card, saved: false });
+        }
+      }
+    }, 350);
+    return () => { active = false; clearTimeout(timer); };
+  }, [card, hydrated]);
+
+  useEffect(() => {
+    const source = card.photo;
+    if (!source) {
+      setPhotoAsset(undefined);
+      return;
+    }
+    if (uploaded.current?.source === source) {
+      setPhotoAsset(uploaded.current);
+      uploaded.current = null;
+      return;
+    }
+    let active = true;
+    void loadImage(source).then(
+      image => { if (active) setPhotoAsset({ source, image }); },
+      () => {
+        if (active) {
+          setPhotoAsset({ source });
+          setNotice('Could not open the draft photo. Replace or remove it in Photo.');
+        }
+      },
+    );
+    return () => { active = false; };
+  }, [card.photo]);
+
+  useEffect(() => {
+    if (!stickerKey) {
+      setStickerAssets({ key: '', images: NO_STICKERS });
+      return;
+    }
+    let active = true;
+    void loadStickers(stickerKey.split(',') as StickerKind[]).then(
+      images => { if (active) setStickerAssets({ key: stickerKey, images }); },
+      () => { if (active) setNotice('Could not load the stickers.'); },
+    );
+    return () => { active = false; };
+  }, [stickerKey]);
+
+  const travel = useCallback((type: 'undo' | 'redo') => {
+    setInterruption(value => value + 1);
+    setNotice('');
+    dispatch({ type });
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    function shortcut(event: globalThis.KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing) return;
+      const key = event.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      event.preventDefault();
+      travel(key === 'y' || event.shiftKey ? 'redo' : 'undo');
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [hydrated, travel]);
+
+  function select(next?: Selection) {
+    setSelection(next);
+    if (next) setTool(next.kind === 'photo' ? 'Photo' : next.kind === 'text' ? 'Text' : 'Stickers');
+  }
+
+  function chooseTool(next: Tool) {
+    setTool(next);
+    if (!((next === 'Text' && selection?.kind === 'text')
+      || (next === 'Stickers' && selection?.kind === 'sticker'))) setSelection(undefined);
+  }
+
+  function add(layer: Layer) {
+    if (card.layers.length >= 60 || card.layers.filter(item => item.kind === 'sticker' || !item.role).length >= 58) {
+      setNotice('This card has reached its element limit.');
+      return;
+    }
+    edit(current => ({ ...current, layers: [...current.layers, layer] }));
+    select({ kind: layer.kind, id: layer.id });
+    setNotice('');
+  }
+
+  function removeLayer(id: string) {
+    edit(current => ({ ...current, layers: current.layers.filter(layer => layer.id !== id) }));
+    setSelection(undefined);
+  }
+
+  async function upload(file: File, replacing: boolean) {
+    setUploading(true);
+    setNotice('');
+    try {
+      const artwork = await fileData(file);
+      const ratio = clamp(artwork.image.naturalWidth / artwork.image.naturalHeight, .1, 10);
+      uploaded.current = artwork;
+      edit(current => ({
+        ...current,
+        photo: artwork.source,
+        ratio: replacing ? current.ratio : ratio,
+        photoSettings: { ...PHOTO },
+      }));
+      select({ kind: 'photo' });
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not open the photo.');
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function download() {
+    const rendered = canvas.current;
+    if (!rendered || !assetsReady) return;
+    setExporting(true);
+    setNotice('');
+    try {
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        rendered.toBlob(value => value ? resolve(value) : reject(new Error('Could not export the card.')), 'image/png');
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'cardcraft-greeting.png';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not export the card.');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  function newCard() {
+    if (!confirm('Start a new card? You can undo this during this session.')) return;
+    setInterruption(value => value + 1);
+    const next = fresh();
+    edit(() => next);
+    setTool('Photo');
+    setSelection(undefined);
+    setNotice('');
+  }
+
+  return <div className="app">
+    <header className="topbar">
+      <div className="brand"><span className="brand-mark"><Icon name="logo" /></span><h1>CardCraft</h1></div>
+      <div className="commands" role="group" aria-label="Card actions">
+        <div className="history-actions">
+          <button className="icon-button" type="button" title="Undo" aria-label="Undo"
+            disabled={!hydrated || !availability.undo} onClick={() => travel('undo')}><Icon name="undo" /></button>
+          <button className="icon-button" type="button" title="Redo" aria-label="Redo"
+            disabled={!hydrated || !availability.redo} onClick={() => travel('redo')}><Icon name="redo" /></button>
+        </div>
+        <button className="button new-card" disabled={!hydrated || uploading} onClick={newCard}
+          title="New card" aria-label="New card"><Icon name="new" /><span>New card</span></button>
+        <button className="button primary download" disabled={!hydrated || uploading || exporting || !assetsReady}
+          onClick={() => void download()}><Icon name="download" /><span>{exporting ? 'Saving…' : 'Download'}</span></button>
+      </div>
+    </header>
+
+    {hydrated ? <main className="workspace">
+      <nav className="tool-rail" aria-label="Editor tools">
+        {tools.map(name => <button type="button" key={name} aria-pressed={tool === name} aria-controls="inspector"
+          onClick={() => chooseTool(name)}><Icon name={name} /><span>{name}</span></button>)}
+      </nav>
+
+      <Inspector tool={tool} card={card} photoRatio={photoRatio} selection={activeSelection} select={select}
+        edit={edit} finish={finish} add={add} removeLayer={removeLayer}
+        upload={(file, replacing) => void upload(file, replacing)} uploading={uploading} />
+
+      <section className="work-area" aria-label="Card workspace">
+        {notice && <div className="notice" role="status">
+          <span>{notice}</span><button type="button" className="icon-button" aria-label="Dismiss message"
+            onClick={() => setNotice('')}>×</button>
+        </div>}
+        <CardCanvas canvas={canvas} card={card} photo={photo} stickers={stickerAssets.images}
+          selection={activeSelection} select={select} edit={edit} finish={finish} removeLayer={removeLayer}
+          report={setNotice} interruption={interruption} />
+        <footer className="canvas-status">
+          <span>{output.width} × {output.height} px</span>
+          <span>{saveState}</span>
+        </footer>
+      </section>
+    </main> : <main className="loading" aria-busy="true">Opening your draft…</main>}
+  </div>;
+}
+
+createRoot(document.getElementById('root')!).render(<App />);
