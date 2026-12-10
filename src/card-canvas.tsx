@@ -215,8 +215,8 @@ export function CardCanvas({
         onLostPointerCapture={end}>
         <canvas ref={canvas} tabIndex={0} onKeyDown={keyboard}
           aria-label="Card canvas. Select and drag a photo, text or sticker. Use arrow keys to move the selection." />
-        {layerGuide && <div className="guide-clip" aria-hidden="true">
-          <div className={`layer-guide ${layer?.kind ?? ''}`} style={layerGuide} />
+        {layer && layerGuide && <div className="guide-clip" aria-hidden="true">
+          <div className="layer-guide" data-kind={layer.kind} style={layerGuide} />
         </div>}
         {photoSelected && guide && geometry && <div className="photo-guide" style={{
           left: `${guide.x / w * 100}%`, top: `${guide.y / h * 100}%`,
