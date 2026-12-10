@@ -116,6 +116,12 @@ src/
 tests/
   model.test.ts  Model, geometry and asset tests
 ```
+## Contributors
+
+- **Rocky Li** — Software architecture, application development and CI/CD.
+- **Yunian** — Frontend development, product design and user experience.
+
+Designed and built together with love, creativity, and a little bit of code.
 
 ## License
 
