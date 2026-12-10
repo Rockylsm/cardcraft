@@ -1,20 +1,18 @@
 # CardCraft
+
 **[Try CardCraft online](https://rockylsm.github.io/cardcraft/)**
-
-Preview
-
-Card Editor
 
 Create personalised greeting cards with custom photos, editable text, festive stickers and live preview.
 
-<img src="docs/images/editor-preview.png" alt="CardCraft editor interface" width="100%" />
+## Preview
 
-Example Card
+<img src="docs/images/editor-preview.png" alt="CardCraft v0.7 editor with the Style panel and New Year card on the canvas" width="100%" />
 
-A Christmas greeting card created with CardCraft.
+[View the v0.6 editor screenshot](docs/images/editor-preview.png).
+
+### Example card
 
 <img src="docs/images/christmas-card.png" alt="Christmas greeting card created with CardCraft" width="320" />
-
 
 A free, open-source greeting card maker that runs entirely in your browser. Turn a favourite photo or a finished template into a personal card with handwritten-style messages, signatures and festive stickers.
 
@@ -47,7 +45,7 @@ No account. No image uploads to a server. Just create, personalise and download.
 
 - **Reset photo** centres the photo at its default scale in Whole image mode. Your canvas size, text and stickers stay in place.
 - **Replace photo** swaps in a new image and starts it at the default framing. The card keeps its aspect ratio, text and stickers.
-- **Remove photo** reveals the paper background. Undo restores the removed image and its previous framing.
+- **Remove photo** reveals the paper background and any enabled artwork. Undo restores the removed image and its previous framing.
 
 The source photo is kept at its original quality. The PNG uses the chosen card shape with a 3,000-pixel long edge.
 
@@ -89,27 +87,28 @@ The production build is written to `dist/`. CardCraft is a static web applicatio
 - IndexedDB and localStorage
 - Node.js built-in test runner
 
-The editor preview and PNG export share the same Canvas rendering logic, keeping the design consistent between editing and export.
+Download exports the same canvas used for the editor preview. Selection outlines and resize handles are rendered separately.
 
 ## Project structure
 
 ```text
 src/
-  main.tsx       Editor state, draft and export
+  main.tsx         Editor state, draft and export
   card-canvas.tsx  Canvas interactions and selection outlines
-  inspector.tsx  Tool properties
-  history.ts     Grouped undo and redo
-  model.ts       Card model, geometry and draft migration
-  photo.ts       Photo pan and zoom geometry
-  render.ts      Canvas rendering
-  artwork.ts     Built-in card artwork
-  stickers.ts    SVG sticker artwork
-  storage.ts     Local draft persistence
-  style.css      Interface styling
+  inspector.tsx    Tool properties
+  history.ts       Grouped undo and redo
+  model.ts         Card model, geometry and draft migration
+  photo.ts         Photo pan and zoom geometry
+  render.ts        Canvas rendering
+  artwork.ts       Built-in card artwork
+  stickers.ts      SVG sticker artwork
+  storage.ts       Local draft persistence
+  style.css        Interface styling
 tests/
-  model.test.ts  Model, geometry and asset tests
-  editor.test.ts Photo interaction and undo tests
+  model.test.ts    Model, geometry and asset tests
+  editor.test.ts   Photo interaction and undo tests
 ```
+
 ## Contributors
 
 - **Rocky Li** — Software architecture, application development and CI/CD.
